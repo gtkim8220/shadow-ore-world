@@ -1,6 +1,7 @@
 // 그림자 광산 세계 서버: 게임 페이지를 내보내고, /ws 로 접속한 플레이어들이 같은 세계를 함께 쓰게 합니다.
 // 광석·나무, 몬스터(추격 괴물 포함), 낮과 밤, 지옥 포탈은 서버가 하나만 들고 있고 모두에게 똑같이 보냅니다.
-// 가방·무기·갑옷·체력은 각자의 브라우저가 관리합니다.
+// 재난(운석·쓰나미·화산)과 보스 공격도 서버가 정해서 모두에게 같은 때, 같은 자리로 보냅니다.
+// 가방·무기·갑옷·체력·목마름은 각자의 브라우저가 관리합니다.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
@@ -10,6 +11,7 @@ const { WebSocketServer } = require("ws");
 const PORT = Number(process.env.PORT) || 8080;
 const PUBLIC = path.join(__dirname, "public");
 const MAX_PLAYERS = Number(process.env.MAX_PLAYERS) || 30;
+const DEBUG = process.env.DEBUG === "1"; // 시험용: 재난·보스를 바로 부르는 메시지 허용
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".ico": "image/x-icon" };
 
@@ -43,7 +45,9 @@ const KINDS = {
   beast: { n: "뿔 수인", hp: 1000, atk: 58, sp: 3.5, s: 1.8 },
   stalker: { n: "추격 괴물", hp: null, atk: 45, sp: 4.2, s: 2.2 }, // 체력 없음: 못 이김
   boss: { n: "바위 거인", hp: 3000, atk: 40, sp: 2.6, s: 3 }, // 보스: 밤마다 깨어나고, 함께 잡으면 모두 보상
+  dragon: { n: "지옥 불꽃 드래곤", hp: 10000, atk: 70, sp: 3.4, s: 3.2 }, // 더 강한 보스: 지옥에 살고, 쓰러지면 3분 뒤 다시 나타남
 };
+const VOLC = { x: 60, z: -60 }; // 화산 위치 (화면과 같은 값)
 const T0 = Date.now();
 const worldTime = () => 60 + (Date.now() - T0) / 1000;
 
@@ -58,10 +62,10 @@ const nodeMsg = (n) => [n.id, n.type, n.hell ? 1 : 0, n.x, n.z, n.hp];
 
 let mobN = 0;
 const mobs = new Map();
-const mobMsg = (m) => [m.id, m.k, r2(m.x), r2(m.z), m.hp];
-function spawnMob(k, x, z) {
-  const K = KINDS[k], m = { id: ++mobN, k, x, z, ry: 0, hp: K.hp, cd: 0 };
-  if (k === "boss") { m.dmgBy = new Map(); m.slam = 0; m.slamCd = 4; }
+const mobMsg = (m) => [m.id, m.k, r2(m.x), r2(m.z), m.hp, m.hell ? 1 : 0];
+function spawnMob(k, x, z, hell = false) {
+  const K = KINDS[k], m = { id: ++mobN, k, x, z, ry: 0, hp: K.hp, cd: 0, hell, cast: 0 };
+  if (k === "boss" || k === "dragon") { m.dmgBy = new Map(); m.slamCd = 4; m.fireCd = 3; }
   mobs.set(m.id, m);
   broadcast({ t: "mob", m: mobMsg(m) });
   return m;
@@ -70,20 +74,66 @@ const spawnSmall = () => spawnMob(["boar", "mage", "cham"][(R() * 3) | 0], rnd()
 for (let i = 0; i < 14; i++) spawnSmall();
 const stalker = spawnMob("stalker", 55, 55);
 let stime = 0, gone = false, portal = null; // portal: {x,z,until}
-let bossNight = false;
+let bossNight = false, dragonNext = 0;
 const clampW = (v) => Math.max(-90, Math.min(90, v));
 const isNight = () => Math.sin(worldTime() * Math.PI / 90) < 0; // 화면과 같은 낮밤 계산
-// 보스 보상: 한 번이라도 때린 사람 모두 다이아 3·금 5, 가장 많이 때린 사람은 다이아 2 더
+// 보스 보상: 한 번이라도 때린 사람 모두 받고, 가장 많이 때린 사람은 더 받음
+const REWARD = {
+  boss: { all: [["gold", 5], ["dia", 3]], top: [["dia", 2]], txt: "다이아 광석 3개·금 5개", topTxt: "다이아 2개" },
+  dragon: { all: [["master", 3], ["dia", 5]], top: [["master", 2], ["dia", 3]], txt: "마스터광석 3개·다이아 광석 5개", topTxt: "마스터광석 2개·다이아 3개" },
+};
 function bossReward(mob) {
+  const rw = REWARD[mob.k];
   let top = null, tv = 0;
   for (const [pid, v] of mob.dmgBy) {
     if (v > tv) { tv = v; top = pid; }
     const p = players.get(pid);
-    if (p) { send(p, { t: "got", k: "gold", n: 5 }); send(p, { t: "got", k: "dia", n: 3 }); }
+    if (p) for (const [k, n] of rw.all) send(p, { t: "got", k, n });
   }
   const tp = players.get(top);
-  if (tp) send(tp, { t: "got", k: "dia", n: 2 });
-  broadcast({ t: "say", s: `🏆 바위 거인을 쓰러뜨렸어요! 함께한 ${mob.dmgBy.size}명 모두 다이아 광석 3개·금 5개` + (tp ? `, 최고 공격 ${tp.name}님은 다이아 2개 더!` : "") });
+  if (tp) for (const [k, n] of rw.top) send(tp, { t: "got", k, n });
+  broadcast({ t: "say", s: `🏆 ${KINDS[mob.k].n}을(를) 쓰러뜨렸어요! 함께한 ${mob.dmgBy.size}명 모두 ${rw.txt}` + (tp ? `, 최고 공격 ${tp.name}님은 ${rw.topTxt} 더!` : "") });
+}
+
+// ===== 위험 지역: 빨간 원으로 예고한 뒤, 시간이 되면 원 안의 모두에게 피해 =====
+const hazards = [];
+const inW = (w) => (p) => p.ready && p.h === w;
+function hazard(x, z, r, delay, atk, n, w, k) {
+  x = clampW(x); z = clampW(z);
+  hazards.push({ x, z, r, at: Date.now() + delay, atk, n, w, k });
+  broadcast({ t: "warn", x: r2(x), z: r2(z), r, d: delay, k }, inW(w));
+}
+function castAnim(m) { broadcast({ t: "slam", id: m.id }, inW(m.hell ? 1 : 0)); }
+
+// ===== 재난: 일반 세계에 있는 사람이 있을 때, 매초 0.1% 확률로 하나씩 =====
+let disaster = null; // { k, until }
+let tsunami = null; // { dx, dz, t0, sp, done:Set }
+let erupt = null; // { until, next }
+const DIRN = { "1,0": "서", "-1,0": "동", "0,1": "북", "0,-1": "남" }; // 파도가 오는 방향
+function startDisaster(k, live) {
+  const now = Date.now();
+  if (k === "meteor") {
+    disaster = { k, until: now + 9000 };
+    sayNormal("☄️ 운석이 떨어져요! 빨간 원 밖으로 피하세요!");
+    broadcast({ t: "disaster", k }, inNormal);
+    for (let i = 0; i < 7; i++) setTimeout(() => {
+      const ps = [...players.values()].filter(inNormal);
+      if (!ps.length) return;
+      const p = ps[(R() * ps.length) | 0], a = R() * 6.283, d = R() * 9;
+      hazard(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d, 6, 3000, 80, "운석", 0, "meteor");
+    }, i * 700);
+  } else if (k === "tsunami") {
+    const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][(R() * 4) | 0];
+    tsunami = { dx, dz, t0: now + 6000, sp: 9, done: new Set() };
+    disaster = { k, until: now + 6000 + 230 / 9 * 1000 };
+    broadcast({ t: "tsunami", dx, dz, in: 6000, sp: 9 }, inNormal);
+    sayNormal(`🌊 ${DIRN[dx + "," + dz]}쪽에서 쓰나미가 몰려와요! 화산 위로 올라가면 안전해요!`);
+  } else if (k === "volcano") {
+    erupt = { until: now + 15000, next: now };
+    disaster = { k, until: now + 16000 };
+    broadcast({ t: "erupt", d: 15000 }, inNormal);
+    sayNormal("🌋 화산이 폭발했어요! 화산에서 멀리 떨어지세요!");
+  }
 }
 
 // ===== 플레이어 =====
@@ -104,7 +154,7 @@ const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 8 * 1024 });
 wss.on("connection", (ws) => {
   if (players.size >= MAX_PLAYERS) { ws.close(1013, "full"); return; }
   const id = crypto.randomBytes(6).toString("hex");
-  const me = { id, ws, alive: true, ready: false, x: 0, z: 0, ry: 0, h: 0, w: -1, sw: 0, look: {}, name: "광부", act: 0 };
+  const me = { id, ws, alive: true, ready: false, x: 0, z: 0, ry: 0, h: 0, w: -1, sw: 0, look: {}, name: "광부", act: 0, pact: 0 };
   players.set(id, me);
   const others = [...players.values()].filter((p) => p !== me).map((p) => [p.id, p.name, p.look, r2(p.x), r2(p.z), p.h]);
   send(me, {
@@ -135,21 +185,24 @@ wss.on("connection", (ws) => {
         n.x = r2(n.hell ? rnd() / 2 : rnd()); n.z = r2(n.hell ? rnd() / 2 : rnd()); n.hp = nodeHp(n.type);
       }
       broadcast({ t: "node", n: nodeMsg(n), by: id });
-    } else if (m.t === "hit") { // 몬스터 공격
-      if (now - me.act < 250) return; me.act = now;
-      const mob = mobs.get(m.id), dmg = num(m.dmg, 0, 169);
-      if (!mob || me.h || !dmg) return;
+    } else if (m.t === "hit") { // 몬스터 공격 (pet:1 이면 펫이 때린 것)
+      const isPet = !!m.pet;
+      if (isPet) { if (now - me.pact < 900) return; me.pact = now; }
+      else { if (now - me.act < 250) return; me.act = now; }
+      const mob = mobs.get(m.id), dmg = num(m.dmg, 0, isPet ? 12 : 169);
+      if (!mob || me.h !== (mob.hell ? 1 : 0) || !dmg) return;
       const K = KINDS[mob.k];
-      if (!near(me, mob.x, mob.z, 2 + K.s + 1.5)) return;
-      if (mob.hp === null) return send(me, { t: "say", s: "이 괴물에겐 공격이 안 통해요!" });
+      if (!near(me, mob.x, mob.z, 2 + K.s + (isPet ? 12 : 1.5))) return;
+      if (mob.hp === null) return isPet ? undefined : send(me, { t: "say", s: "이 괴물에겐 공격이 안 통해요!" });
       mob.hp = Math.max(0, mob.hp - dmg);
       if (mob.dmgBy) mob.dmgBy.set(id, (mob.dmgBy.get(id) || 0) + dmg);
-      broadcast({ t: "mhit", id: mob.id, hp: mob.hp, by: id });
+      broadcast({ t: "mhit", id: mob.id, hp: mob.hp, by: id, pet: isPet ? 1 : 0 });
       if (mob.hp <= 0) {
         mobs.delete(mob.id);
         broadcast({ t: "mdie", id: mob.id });
         if (mob.k === "beast") send(me, { t: "got", k: "horn" });
         else if (mob.k === "boss") bossReward(mob);
+        else if (mob.k === "dragon") { bossReward(mob); dragonNext = Date.now() + 180000; }
         else {
           // 50% 돌, 10% 철, 27% 금, 3% 다이아 광석, 10% 꽝
           const r = R() * 100, d = r < 50 ? "stone" : r < 60 ? "iron" : r < 87 ? "gold" : r < 90 ? "dia" : null;
@@ -159,6 +212,10 @@ wss.on("connection", (ws) => {
       }
     } else if (m.t === "dead") { // 쓰러지면 추격 괴물은 멀리 돌아감
       if (stalker.target === id) { stalker.x = 55; stalker.z = 55; }
+    } else if (m.t === "debug" && DEBUG) { // 시험용 (DEBUG=1 일 때만)
+      const live = [...players.values()].filter(inNormal);
+      if (["meteor", "tsunami", "volcano"].includes(m.k)) { disaster = null; startDisaster(m.k, live); }
+      if (m.k === "dragon") dragonNext = 0;
     }
   });
   ws.on("close", () => { players.delete(id); broadcast({ t: "leave", id }); });
@@ -168,7 +225,42 @@ wss.on("connection", (ws) => {
 let secT = 0, sendT = 0;
 const DT = 0.05;
 setInterval(() => {
-  const live = [...players.values()].filter(inNormal);
+  const live = [...players.values()].filter(inNormal), hellLive = [...players.values()].filter(inW(1));
+  const now = Date.now();
+  // 예고가 끝난 위험 지역 터뜨리기
+  for (let i = hazards.length - 1; i >= 0; i--) {
+    const h = hazards[i];
+    if (now < h.at) continue;
+    hazards.splice(i, 1);
+    for (const p of players.values()) if (p.ready && p.h === h.w && Math.hypot(p.x - h.x, p.z - h.z) < h.r) send(p, { t: "dmg", n: h.n, atk: h.atk });
+    broadcast({ t: "boom", x: r2(h.x), z: r2(h.z), r: h.r, k: h.k }, inW(h.w));
+  }
+  // 쓰나미: 파도 앞면이 지나가는 순간 맞음 (화산 위는 안전)
+  if (tsunami && now > tsunami.t0) {
+    const front = -100 + tsunami.sp * (now - tsunami.t0) / 1000;
+    for (const p of live) {
+      if (tsunami.done.has(p.id)) continue;
+      const c = p.x * tsunami.dx + p.z * tsunami.dz;
+      if (front < c) continue;
+      tsunami.done.add(p.id);
+      if (Math.hypot(p.x - VOLC.x, p.z - VOLC.z) < 9) send(p, { t: "say", s: "🌋 화산 위라서 쓰나미를 피했어요!" });
+      else send(p, { t: "dmg", n: "쓰나미", atk: 60, push: [tsunami.dx * 10, tsunami.dz * 10] });
+    }
+    if (front > 115) tsunami = null;
+  }
+  // 화산 폭발: 용암 덩어리가 화산 주변에 계속 떨어짐
+  if (erupt) {
+    if (now > erupt.until) erupt = null;
+    else if (now >= erupt.next) {
+      erupt.next = now + 350;
+      const near = live.filter((p) => Math.hypot(p.x - VOLC.x, p.z - VOLC.z) < 40);
+      let x, z;
+      if (near.length && R() < 0.35) { const p = near[(R() * near.length) | 0]; x = p.x + (R() - 0.5) * 4; z = p.z + (R() - 0.5) * 4; }
+      else { const a = R() * 6.283, d = 5 + R() * 30; x = VOLC.x + Math.cos(a) * d; z = VOLC.z + Math.sin(a) * d; }
+      hazard(x, z, 3.2, 1500, 40, "용암 덩어리", 0, "lava");
+    }
+  }
+  if (disaster && now > disaster.until) disaster = null;
   if (live.length) {
     stime += DT;
     if (!gone && stime > 30) { gone = true; stime = 0; sayNormal("그림자 괴물이 사라졌습니다"); }
@@ -183,23 +275,29 @@ setInterval(() => {
   for (const m of mobs.values()) {
     m.cd -= DT;
     if (m.k === "stalker" && gone) continue;
+    const pool = m.hell ? hellLive : live;
     let tgt = null, d = 1e9;
-    for (const p of live) { const dd = Math.hypot(p.x - m.x, p.z - m.z); if (dd < d) { d = dd; tgt = p; } }
+    for (const p of pool) { const dd = Math.hypot(p.x - m.x, p.z - m.z); if (dd < d) { d = dd; tgt = p; } }
     m.target = tgt && tgt.id;
-    if (!tgt || !(m.k === "stalker" || d < (m.k === "beast" ? 30 : m.k === "boss" ? 45 : 14))) continue;
-    if (m.k === "boss") { // 땅 찍기: 1초 동안 빨간 원으로 예고한 뒤, 원 안의 모두에게 피해
+    if (!tgt || !(m.k === "stalker" || d < (m.k === "beast" ? 30 : m.k === "boss" ? 45 : m.k === "dragon" ? 50 : 14))) continue;
+    if (m.cast > 0) { m.cast -= DT; continue; } // 큰 공격 준비 중엔 멈춤
+    if (m.k === "boss") { // 땅 찍기: 1초 예고 뒤 반경 7 피해
       m.slamCd -= DT;
-      if (m.slam > 0) {
-        m.slam -= DT;
-        if (m.slam <= 0) for (const p of live) if (Math.hypot(p.x - m.x, p.z - m.z) < 7) send(p, { t: "dmg", n: "바위 거인의 땅 찍기", atk: 30 });
-        continue;
+      if (d < 9 && m.slamCd <= 0) { m.slamCd = 7; m.cast = 1; hazard(m.x, m.z, 7, 1000, 30, "바위 거인의 땅 찍기", 0, "slam"); castAnim(m); continue; }
+    }
+    if (m.k === "dragon") { // 꼬리치기(가까이) + 불덩이(멀리서도)
+      m.slamCd -= DT; m.fireCd -= DT;
+      if (d < 10 && m.slamCd <= 0) { m.slamCd = 8; m.cast = 1; hazard(m.x, m.z, 8, 1000, 45, "드래곤의 꼬리치기", 1, "slam"); castAnim(m); continue; }
+      if (d < 32 && m.fireCd <= 0) {
+        m.fireCd = 3.5;
+        hazard(tgt.x, tgt.z, 4.5, 1300, 55, "드래곤의 불덩이", 1, "fire");
+        broadcast({ t: "fire", id: m.id, x: r2(clampW(tgt.x)), z: r2(clampW(tgt.z)), d: 1300 }, inW(1));
       }
-      if (d < 9 && m.slamCd <= 0) { m.slam = 1; m.slamCd = 7; broadcast({ t: "slam", id: m.id, x: r2(m.x), z: r2(m.z) }, inNormal); continue; }
     }
     const K = KINDS[m.k], a = Math.atan2(tgt.x - m.x, tgt.z - m.z), stop = m.k === "mage" ? 7 : 1 + K.s * 0.5;
     m.ry = a;
     if (d > stop) { m.x += Math.sin(a) * K.sp * DT; m.z += Math.cos(a) * K.sp * DT; }
-    else if (m.cd <= 0) { m.cd = 1.5; send(tgt, { t: "dmg", n: K.n, atk: K.atk }); broadcast({ t: "matk", id: m.id }, inNormal); }
+    else if (m.cd <= 0) { m.cd = 1.5; send(tgt, { t: "dmg", n: K.n, atk: K.atk }); broadcast({ t: "matk", id: m.id }, inW(m.hell ? 1 : 0)); }
   }
   secT += DT;
   if (secT >= 1) {
@@ -217,6 +315,15 @@ setInterval(() => {
         sayNormal("👹 밤이 되자 보스 '바위 거인'이 깨어났어요! 함께 쓰러뜨리면 다이아를 받아요");
       }
     }
+    { // 지옥 불꽃 드래곤: 지옥에 사람이 있으면 나타나고, 쓰러지면 3분 뒤 다시
+      const dragon = [...mobs.values()].find((m) => m.k === "dragon");
+      if (!dragon && hellLive.length && Date.now() >= dragonNext) {
+        const a = R() * 6.283;
+        spawnMob("dragon", r2(Math.cos(a) * 25), r2(Math.sin(a) * 25), true);
+        broadcast({ t: "say", s: "🐉 지옥 불꽃 드래곤이 나타났어요! 불덩이의 빨간 원을 피하세요!" }, inW(1));
+      }
+    }
+    if (live.length && !disaster) for (const k of ["meteor", "tsunami", "volcano"]) if (R() < 0.001) { startDisaster(k, live); break; }
     if (live.length) {
       if (!portal && R() < 0.01) {
         const p = live[(R() * live.length) | 0];
