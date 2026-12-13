@@ -79,8 +79,8 @@ const clampW = (v) => Math.max(-90, Math.min(90, v));
 const isNight = () => Math.sin(worldTime() * Math.PI / 90) < 0; // 화면과 같은 낮밤 계산
 // 보스 보상: 한 번이라도 때린 사람 모두 받고, 가장 많이 때린 사람은 더 받음
 const REWARD = {
-  boss: { all: [["gold", 5], ["dia", 3]], top: [["dia", 2]], txt: "다이아 광석 3개·금 5개", topTxt: "다이아 2개" },
-  dragon: { all: [["master", 3], ["dia", 5]], top: [["master", 2], ["dia", 3]], txt: "마스터광석 3개·다이아 광석 5개", topTxt: "마스터광석 2개·다이아 3개" },
+  boss: { all: [["gold", 5], ["dia", 3], ["gbody", 1]], top: [["dia", 2]], txt: "바위 거인의 몸·다이아 광석 3개·금 5개", topTxt: "다이아 2개" },
+  dragon: { all: [["master", 3], ["dia", 5], ["dhorn", 1]], top: [["master", 2], ["dia", 3]], txt: "청록색 드래곤의 뿔·마스터광석 3개·다이아 광석 5개", topTxt: "마스터광석 2개·다이아 3개" },
 };
 function bossReward(mob) {
   const rw = REWARD[mob.k];
@@ -171,7 +171,7 @@ wss.on("connection", (ws) => {
     const now = Date.now();
     if (m.t === "p") { // 내 위치와 모습 (초당 10번쯤)
       me.x = num(m.x, -95, 95, me.x); me.z = num(m.z, -95, 95, me.z); me.ry = num(m.ry, -7, 7);
-      me.h = m.h ? 1 : 0; me.w = Math.round(num(m.w, -1, 0xffffff, -1)); me.sw = Math.round(num(m.sw, 0, 1e9));
+      me.h = m.h ? 1 : 0; me.w = Math.round(num(m.w, -1, 0xffffff, -1)); me.wt = m.wt ? 1 : 0; me.sw = Math.round(num(m.sw, 0, 1e9));
       me.ready = true;
     } else if (m.t === "look") { // 이름·꾸미기
       me.look = cleanLook(m.look); me.name = cleanName(m.name);
@@ -189,7 +189,7 @@ wss.on("connection", (ws) => {
       const isPet = !!m.pet;
       if (isPet) { if (now - me.pact < 900) return; me.pact = now; }
       else { if (now - me.act < 250) return; me.act = now; }
-      const mob = mobs.get(m.id), dmg = num(m.dmg, 0, isPet ? 12 : 169);
+      const mob = mobs.get(m.id), dmg = num(m.dmg, 0, isPet ? 12 : 500); // 가장 센 무기: 드래곤 뿔 검 500
       if (!mob || me.h !== (mob.hell ? 1 : 0) || !dmg) return;
       const K = KINDS[mob.k];
       if (!near(me, mob.x, mob.z, 2 + K.s + (isPet ? 12 : 1.5))) return;
@@ -344,7 +344,7 @@ setInterval(() => {
     broadcast({
       t: "s", tm: r2(worldTime()), g: gone ? 1 : 0,
       M: [...mobs.values()].map((m) => [m.id, r2(m.x), r2(m.z), r2(m.ry)]),
-      P: [...players.values()].filter((p) => p.ready).map((p) => [p.id, r2(p.x), r2(p.z), r2(p.ry), p.h, p.w, p.sw]),
+      P: [...players.values()].filter((p) => p.ready).map((p) => [p.id, r2(p.x), r2(p.z), r2(p.ry), p.h, p.w, p.sw, p.wt || 0]),
     });
   }
 }, DT * 1000);

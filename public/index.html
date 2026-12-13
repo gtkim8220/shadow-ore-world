@@ -21,6 +21,8 @@ button{font:700 15px system-ui;color:#fff;background:#2f6b4fdd;border:2px solid 
 button:disabled{opacity:.4}
 #boss{display:none;left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top,0px));width:min(70vw,360px);text-align:center;font-weight:700}
 #boss i{display:block;height:10px;margin-top:4px;border-radius:5px;background:#3a1010;overflow:hidden}#boss i b{display:block;height:100%;background:linear-gradient(90deg,#ff5a3a,#ffb03a)}
+#run{left:18px;bottom:calc(170px + env(safe-area-inset-bottom,0px));width:110px;padding:8px 6px;font-size:14px}#run.on{background:#c07a20dd;border-color:#ffe066}
+#run .st{display:flex;gap:3px;margin-top:5px}#run .st i{flex:1;height:8px;border-radius:3px;background:#0007;overflow:hidden}#run .st i b{display:block;height:100%;width:100%;background:#ffd23f}
 #drink{display:none;right:110px;bottom:calc(118px + env(safe-area-inset-bottom,0px));width:88px;height:88px;border-radius:50%;background:#2a6fb0dd;font-size:14px;line-height:1.2}
 #drink.urgent{animation:pulse .8s infinite alternate;border-color:#ffe066}@keyframes pulse{to{transform:scale(1.12);background:#3d8fe0}}
 #thirst{position:fixed;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 45%,rgba(255,140,30,.55) 100%);transition:opacity .5s}
@@ -33,7 +35,7 @@ button:disabled{opacity:.4}
 <div id="thirst"></div><div id="hud" class="p"></div><div id="msg" class="p">작업대(갈색) 근처에서 ‘제작’을 누르세요. 검은 괴물은 못 이깁니다. 도망치세요.</div>
 <div id="pad" class="b" aria-label="이동 조이스틱"><div id="knob"></div></div>
 <button id="craft" class="b">제작</button><button id="atk" class="b">공격</button><button id="act" class="b">채집</button>
-<button id="deco">꾸미기</button><button id="navb" aria-label="지도와 길 안내">🗺️ 지도</button><div id="nav" class="p" aria-live="polite"></div><button id="drink" class="b" aria-label="물 마시기">💧<br>물 마시기</button><div id="map" role="dialog" aria-label="지도"><div class="row">가고 싶은 곳을 누르면 목소리로 길을 알려줘요</div><canvas id="mapc" width="600" height="600"></canvas><div class="row">🟡나 ⚪친구 🔵연못 🟤화산 🟫작업대 🟣포탈 💎다이아 👹보스</div><div class="row"><button id="navclr">목적지 지우기</button><button id="mapx">닫기</button></div></div><div id="boss" class="p" aria-live="polite"><span></span><i><b></b></i></div><div id="menu" class="p"></div>
+<button id="deco">꾸미기</button><button id="navb" aria-label="지도와 길 안내">🗺️ 지도</button><div id="nav" class="p" aria-live="polite"></div><button id="run" class="b" aria-label="뛰기 (스태미나 3줄)">🏃 뛰기<span class="st"><i><b></b></i><i><b></b></i><i><b></b></i></span></button><button id="drink" class="b" aria-label="물 마시기">💧<br>물 마시기</button><div id="map" role="dialog" aria-label="지도"><div class="row">가고 싶은 곳을 누르면 목소리로 길을 알려줘요</div><canvas id="mapc" width="600" height="600"></canvas><div class="row">🟡나 ⚪친구 🔵연못 🟤화산 🟫작업대 🟣포탈 💎다이아 👹보스</div><div class="row"><button id="navclr">목적지 지우기</button><button id="mapx">닫기</button></div></div><div id="boss" class="p" aria-live="polite"><span></span><i><b></b></i></div><div id="menu" class="p"></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
 const T=THREE,$=i=>document.getElementById(i),R=Math.random,r2=v=>Math.round(v*100)/100;
@@ -64,7 +66,7 @@ const pondM=new T.MeshLambertMaterial({color:0x3a8fd8,emissive:0x0a2a4a,transpar
 const grass=new T.InstancedMesh(new T.ConeGeometry(.08,.6,3),M(0x6fae3f),5000),o=new T.Object3D();
 for(let i=0;i<5000;i++){let x=R()*190-95,z=R()*190-95;if(inPond(x,z)||Math.hypot(x-VOLC.x,z-VOLC.z)<VOLC.r){x=-200;z=-200}o.position.set(x,H(x,z)+.25,z);o.rotation.y=R()*6;o.updateMatrix();grass.setMatrixAt(i,o.matrix)}scene.add(grass);
 function group(x,z){const g=new T.Group();g.position.set(x,H(x,z),z);scene.add(g);return g}
-const names={stone:'돌',coal:'석탄',iron:'철',gold:'금',dia:'다이아 광석',master:'마스터광석',wood:'나무',horn:'수인의 칼날뿔',diablock:'다이아 블럭',water:'물병'};
+const names={stone:'돌',coal:'석탄',iron:'철',gold:'금',dia:'다이아 광석',master:'마스터광석',wood:'나무',horn:'수인의 칼날뿔',diablock:'다이아 블럭',water:'물병',gbody:'바위 거인의 몸',dhorn:'청록색 드래곤의 뿔'};
 const NODE_HP={diablock:5},nodeHp=t=>NODE_HP[t]||3;
 const speck={coal:0x111111,iron:0xf0b894,gold:0xffdd22,dia:0x1f55ff,master:0x7ff0ff};
 let hell=false,gone=false;
@@ -163,33 +165,39 @@ function decoMenu(){const m=$('menu');m.innerHTML='';const add=(t,f)=>{const e=d
  for(const k in opts)add(`${k}: ${v(k)} ▶`,()=>{look[k]=(look[k]+1)%opts[k].length;try{localStorage.look=JSON.stringify(look)}catch(e){}dressUp(look,body,pet);sendLook();const y=m.scrollTop;decoMenu();m.scrollTop=y});
  add('닫기',()=>m.style.display='none');m.style.display='block'}
 $('deco').onclick=decoMenu;
-const blade=box(.12,.12,1.3,0xdddddd,.6,1.1,.6,hero);blade.visible=false;
+// 무기 모양: 검(가늘고 긴 날) 또는 둔기(손잡이 + 큰 머리)
+function weaponModel(p){const g=new T.Group();g.position.set(.6,1.1,.6);p.add(g);const bl=box(.12,.12,1.3,0xdddddd,0,0,0,g),hd=box(.09,.09,1.1,0x6b4423,0,0,-.05,g),hm=box(.6,.45,.45,0x8a7a6a,0,0,.6,g);g.userData={bl,hd,hm};g.visible=false;return g}
+function setWeapon(g,col,t){g.visible=col>=0;const{bl,hd,hm}=g.userData;bl.visible=!t;hd.visible=hm.visible=!!t;if(col>=0){bl.material.color.set(col);hm.material.color.set(col)}}
+const blade=weaponModel(hero);
 const bench=group(4,3);box(1.6,.9,1.1,0x8b5a2b,0,.45,0,bench);box(1.8,.2,1.3,0xc08a4a,0,1,0,bench);
 
 // ===== 다른 플레이어 =====
 const others=new Map();
 function addOther(id,name,L,x,z,h){let o=others.get(id);
- if(!o){const g=group(x||0,z||0),b=new T.Group(),pt=group(x||0,z||0);g.add(b);const bl=box(.12,.12,1.3,0xdddddd,.6,1.1,.6,g);bl.visible=false;
-  o={id,g,body:b,pet:pt,bl,tx:x||0,tz:z||0,ry:0,h:h||0,w:-1,sw:null,atkT:0,lbl:null,name:null};others.set(id,o)}
+ if(!o){const g=group(x||0,z||0),b=new T.Group(),pt=group(x||0,z||0);g.add(b);const bl=weaponModel(g);
+  o={id,g,body:b,pet:pt,bl,tx:x||0,tz:z||0,ry:0,h:h||0,w:-1,wt:0,sw:null,atkT:0,lbl:null,name:null};others.set(id,o)}
  if(L)dressUp(okLook(L),o.body,o.pet);
  if(name&&name!==o.name){o.name=name;setLabel(o,name)}
  return o}
 function delOther(id){const o=others.get(id);if(!o)return;scene.remove(o.g);scene.remove(o.pet);others.delete(id)}
 
 // ===== 내 가방·장비 (각자 따로) =====
-const inv={stone:0,coal:0,iron:0,gold:0,dia:0,master:0,wood:0,horn:0,water:0};
+const inv={stone:0,coal:0,iron:0,gold:0,dia:0,master:0,wood:0,horn:0,water:0,gbody:0,dhorn:0};
 let water=100,thirstSaid=false,thirstT=0;const WMAX=5;
-let hp=200,weapon='맨손',dmg=5,wcol=-1,pick=0,armor=['없음',0],time=60,tick=0;
+let hp=200,weapon='맨손',dmg=5,wcol=-1,wtype=0,pick=0,armor=['없음',0],time=60,tick=0;
 let mt;function say(s){$('msg').textContent=s;$('msg').style.display='block';clearTimeout(mt);mt=setTimeout(()=>$('msg').style.display='none',2500)}
 const dist=g=>Math.hypot(g.position.x-hero.position.x,g.position.z-hero.position.z);
 const recipes=[];
 for(const[k,n,d,c]of[['stone','돌검',12,0x999999],['coal','석탄검',16,0x333333],['iron','철검',22,0xf0d0c0],['gold','금검',28,0xffd83a],['dia','다이아검',40,0x3a70ff],['master','퇴마의 검',60,0x8ff4ff]])
  recipes.push([`${n} (${names[k]}2+나무1, 공격 ${d})`,{[k]:2,wood:1},()=>equip(n,d,c)]);
 recipes.push(['수인 블레이드 (퇴마의 검+뿔, 공격 169)',{horn:1},()=>equip('수인 블레이드',169,0xff8a3a),()=>weapon=='퇴마의 검']);
+// 보스 전리품 + 퇴마의 검 = 더 센 무기
+recipes.push(['바위 거인 둔기 (퇴마의 검+바위 거인의 몸, 공격 350)',{gbody:1},()=>equip('바위 거인 둔기',350,0x9a8a78,1),()=>weapon=='퇴마의 검']);
+recipes.push(['드래곤 뿔 검 (퇴마의 검+청록색 드래곤의 뿔, 공격 500)',{dhorn:1},()=>equip('드래곤 뿔 검',500,0x2fe0c8),()=>weapon=='퇴마의 검']);
 const tiers=['stone','coal','iron','gold','dia','master'],pickName=['없음','돌 곡괭이','석탄 곡괭이','철 곡괭이','금 곡괭이','다이아 곡괭이'];
 tiers.slice(0,5).forEach((k,i)=>recipes.push([`${pickName[i+1]} (${names[k]}3+나무1, ${names[tiers[i+1]]} 채굴)`,{[k]:3,wood:1},()=>pick=i+1,()=>pick<i+1]));
 for(const[k,n,v]of[['iron','철갑옷',.25],['gold','금갑옷',.4],['dia','다이아갑옷',.6]])recipes.push([`${n} (${names[k]}4, 피해 -${v*100}%)`,{[k]:4},()=>armor=[n,v]]);
-function equip(n,d,c){weapon=n;dmg=d;wcol=c;blade.visible=true;blade.material.color.set(c)}
+function equip(n,d,c,t=0){weapon=n;dmg=d;wcol=c;wtype=t;setWeapon(blade,c,t)}
 // 저장: 가방·무기·곡괭이·갑옷을 이 기기(브라우저)에 자동으로 저장해요
 function save(){try{localStorage.save=JSON.stringify({v:1,inv,w:[weapon,dmg,wcol],pick,armor,water:Math.round(water)})}catch(e){}}
 function load(){try{const d=JSON.parse(localStorage.save||'null');if(!d||d.v!==1)return false;
@@ -207,6 +215,11 @@ function drink(){if(nearPond()){water=100;say('💧 꿀꺽꿀꺽! 목마름이 �
  else if(inv.water>0){inv.water--;water=Math.min(100,water+50);say(`💧 물병을 마셨어요 (남은 물병 ${inv.water}개)`)}
  else{say('물이 없어요! 파란 연못으로 가세요. 🗺️ 지도에서 연못을 누르면 길을 알려줘요');return}
  thirstSaid=false;save()}
+// 뛰기: 누르면 뛰고, 다시 누르면 멈춰요. 스태미나 3줄(한 줄 = 3초), 다 쓰거나 멈춘 뒤 5초 쉬면 다시 가득 차요
+let running=false,stam=3,restT=0;
+function toggleRun(){if(!running&&stam<=0)return say('스태미나가 없어요. 5초 쉬면 다시 차요');running=!running;restT=0;say(running?'🏃 뛰기 시작! (다시 누르면 멈춰요)':'뛰기를 멈췄어요')}
+function drawStam(){const r=$('run');r.querySelectorAll('b').forEach((b,i)=>b.style.width=Math.max(0,Math.min(1,stam-i))*100+'%');r.classList.toggle('on',running)}
+$('run').onpointerdown=e=>{e.preventDefault();toggleRun()};
 $('drink').onpointerdown=e=>{e.preventDefault();drink()};
 $('craft').onclick=()=>!hell&&dist(bench)<5?menu():say('작업대 근처로 가세요 (시작 지점 옆)');
 
@@ -247,9 +260,9 @@ function onMsg(m){
   say(`같은 세계에 접속했어요! 지금 ${m.players.length+1}명`)}
  else if(m.t=='s'){const d=m.tm-time;if(Math.abs(d)>2)time=m.tm;else time+=d*.2;gone=!!m.g;
   for(const[id,x,z,ry]of m.M){const o=mobs.get(id);if(o){o.tx=x;o.tz=z;o.ry=ry}}
-  for(const[id,x,z,ry,h,w,sw]of m.P){if(id===myId)continue;const o=others.get(id)||addOther(id,null,{},x,z,h);
+  for(const[id,x,z,ry,h,w,sw,wt]of m.P){if(id===myId)continue;const o=others.get(id)||addOther(id,null,{},x,z,h);
    o.tx=x;o.tz=z;o.ry=ry;o.h=h;
-   if(w!==o.w){o.w=w;o.bl.visible=w>=0;if(w>=0)o.bl.material.color.set(w)}
+   if(w!==o.w||(wt|0)!==o.wt){o.w=w;o.wt=wt|0;setWeapon(o.bl,w,o.wt)}
    if(o.sw!==null&&sw!==o.sw)o.atkT=.25;o.sw=sw}}
  else if(m.t=='look')addOther(m.id,m.name,m.look);
  else if(m.t=='leave')delOther(m.id);
@@ -315,7 +328,7 @@ mapc.onpointerdown=e=>{const r=mapc.getBoundingClientRect(),x=T.MathUtils.clamp(
  setDest(x,z);drawMap();setTimeout(()=>{$('map').style.display='none';clearInterval(mapIv)},500)};
 
 // ===== 입력 =====
-const keys={};onkeydown=e=>{if(($('menu').style.display=='block'||$('map').style.display=='flex')&&e.key!='Escape')return;if(e.key.toLowerCase()=='e')drink();if(e.key.toLowerCase()=='m')$('navb').click();keys[e.key.toLowerCase()]=1;if(e.key==' ')act();if(e.key.toLowerCase()=='f')attack()};onkeyup=e=>keys[e.key.toLowerCase()]=0;
+const keys={};onkeydown=e=>{if(($('menu').style.display=='block'||$('map').style.display=='flex')&&e.key!='Escape')return;if(e.key=='Shift'&&!e.repeat)toggleRun();if(e.key.toLowerCase()=='e')drink();if(e.key.toLowerCase()=='m')$('navb').click();keys[e.key.toLowerCase()]=1;if(e.key==' ')act();if(e.key.toLowerCase()=='f')attack()};onkeyup=e=>keys[e.key.toLowerCase()]=0;
 const pad=$('pad'),joy={x:0,z:0};let jid=null;
 function stick(e){const r=pad.getBoundingClientRect();let x=(e.clientX-r.left-r.width/2)/45,z=(e.clientY-r.top-r.height/2)/45;const l=Math.hypot(x,z);if(l>1){x/=l;z/=l}joy.x=x;joy.z=z;$('knob').style.transform=`translate(${x*37}px,${z*37}px)`}
 pad.onpointerdown=e=>{jid=e.pointerId;pad.setPointerCapture(jid);stick(e)};
@@ -341,7 +354,10 @@ let last=performance.now();
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;acd-=dt;tick+=dt;netT+=dt;
  let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dz=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
  if(jid!==null){dx=joy.x;dz=joy.z}
- const p=hero.position,l=Math.hypot(dx,dz);if(l>.1){const v=(water<30?4.2:7)*dt/Math.max(1,l);p.x=T.MathUtils.clamp(p.x+dx*v,-95,95);p.z=T.MathUtils.clamp(p.z+dz*v,-95,95);hero.rotation.y=Math.atan2(dx,dz)}p.y=H(p.x,p.z);
+ const p=hero.position,l=Math.hypot(dx,dz);const runNow=running&&l>.1&&stam>0;if(l>.1){const v=(water<30?4.2:7)*(runNow?1.7:1)*dt/Math.max(1,l);p.x=T.MathUtils.clamp(p.x+dx*v,-95,95);p.z=T.MathUtils.clamp(p.z+dz*v,-95,95);hero.rotation.y=Math.atan2(dx,dz)}p.y=H(p.x,p.z);
+ if(runNow){stam=Math.max(0,stam-dt/3);if(stam<=0){running=false;restT=0;say('😮‍💨 스태미나를 다 썼어요! 5초 쉬면 다시 차요')}}
+ else if(!running&&stam<3){restT+=dt;if(restT>=5){stam=3;restT=0;say('💪 스태미나가 다시 가득 찼어요')}}
+ drawStam();
  atkT-=dt;animBody(body,blade,l>.1,atkT);if(!petFight(dt))petFollow(pet,p,dt);
  // 몬스터: 서버 위치로 부드럽게 따라가기
  for(const m of mobs.values()){m.g.visible=m.hell===hell&&!(gone&&m.k=='stalker');if(!m.g.visible)continue;const q=m.g.position,mv=Math.hypot(m.tx-q.x,m.tz-q.z);
@@ -364,7 +380,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;time+=dt;acd-
   s.position.set(VOLC.x,H(VOLC.x,VOLC.z)+1,VOLC.z);addFx(s,2,(f,q,dt)=>{s.position.x+=vx*dt;s.position.z+=vz*dt;s.position.y+=9*dt;s.scale.setScalar(1+q*3);s.material.opacity=.7*(1-q)})}}
  navTick(now);
  if(hp<=0){hp=200;water=Math.max(water,60);if(hell)travel();p.set(0,0,0);send({t:'dead'});say('쓰러졌습니다. 시작 지점에서 부활합니다.')}
- if(netT>.1){netT=0;send({t:'p',x:r2(p.x),z:r2(p.z),ry:r2(hero.rotation.y),h:hell?1:0,w:wcol,sw:swN})}
+ if(netT>.1){netT=0;send({t:'p',x:r2(p.x),z:r2(p.z),ry:r2(hero.rotation.y),h:hell?1:0,w:wcol,wt:wtype,sw:swN})}
  const day=Math.sin(time*Math.PI/90),k=hell?0:Math.max(0,Math.min(1,day*2+.5));
  scene.background.set(hell?0x2a0504:0x0a1030).lerp(new T.Color(0x9fd0f0),k);scene.fog.color.copy(scene.background);
  sun.intensity=hell?.5:.15+k*.85;sun.color.set(hell?0xff6030:0xfff0d0);amb.intensity=.25+k*.4;
