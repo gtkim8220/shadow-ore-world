@@ -42,14 +42,17 @@ const KINDS = {
   cham: { n: "카멜레온", hp: 45, atk: 8, sp: 8, s: 1 },
   beast: { n: "뿔 수인", hp: 1000, atk: 58, sp: 3.5, s: 1.8 },
   stalker: { n: "추격 괴물", hp: null, atk: 45, sp: 4.2, s: 2.2 }, // 체력 없음: 못 이김
+  boss: { n: "바위 거인", hp: 3000, atk: 40, sp: 2.6, s: 3 }, // 보스: 밤마다 깨어나고, 함께 잡으면 모두 보상
 };
 const T0 = Date.now();
 const worldTime = () => 60 + (Date.now() - T0) / 1000;
 
 const nodes = [];
-function addNode(type, hell) { nodes.push({ id: nodes.length, type, hell, x: r2(hell ? rnd() / 2 : rnd()), z: r2(hell ? rnd() / 2 : rnd()), hp: 3 }); }
+const NODE_HP = { diablock: 5 }, nodeHp = (t) => NODE_HP[t] || 3;
+function addNode(type, hell) { nodes.push({ id: nodes.length, type, hell, x: r2(hell ? rnd() / 2 : rnd()), z: r2(hell ? rnd() / 2 : rnd()), hp: nodeHp(type) }); }
 for (let i = 0; i < 60; i++) addNode("wood", false);
 for (const [t, n] of [["stone", 20], ["coal", 14], ["iron", 14], ["gold", 8], ["dia", 3]]) for (let i = 0; i < n; i++) addNode(t, false);
+for (let i = 0; i < 8; i++) addNode("diablock", false);
 for (let i = 0; i < 10; i++) addNode("master", true);
 const nodeMsg = (n) => [n.id, n.type, n.hell ? 1 : 0, n.x, n.z, n.hp];
 
@@ -58,6 +61,7 @@ const mobs = new Map();
 const mobMsg = (m) => [m.id, m.k, r2(m.x), r2(m.z), m.hp];
 function spawnMob(k, x, z) {
   const K = KINDS[k], m = { id: ++mobN, k, x, z, ry: 0, hp: K.hp, cd: 0 };
+  if (k === "boss") { m.dmgBy = new Map(); m.slam = 0; m.slamCd = 4; }
   mobs.set(m.id, m);
   broadcast({ t: "mob", m: mobMsg(m) });
   return m;
@@ -66,6 +70,21 @@ const spawnSmall = () => spawnMob(["boar", "mage", "cham"][(R() * 3) | 0], rnd()
 for (let i = 0; i < 14; i++) spawnSmall();
 const stalker = spawnMob("stalker", 55, 55);
 let stime = 0, gone = false, portal = null; // portal: {x,z,until}
+let bossNight = false;
+const clampW = (v) => Math.max(-90, Math.min(90, v));
+const isNight = () => Math.sin(worldTime() * Math.PI / 90) < 0; // 화면과 같은 낮밤 계산
+// 보스 보상: 한 번이라도 때린 사람 모두 다이아 3·금 5, 가장 많이 때린 사람은 다이아 2 더
+function bossReward(mob) {
+  let top = null, tv = 0;
+  for (const [pid, v] of mob.dmgBy) {
+    if (v > tv) { tv = v; top = pid; }
+    const p = players.get(pid);
+    if (p) { send(p, { t: "got", k: "gold", n: 5 }); send(p, { t: "got", k: "dia", n: 3 }); }
+  }
+  const tp = players.get(top);
+  if (tp) send(tp, { t: "got", k: "dia", n: 2 });
+  broadcast({ t: "say", s: `🏆 바위 거인을 쓰러뜨렸어요! 함께한 ${mob.dmgBy.size}명 모두 다이아 광석 3개·금 5개` + (tp ? `, 최고 공격 ${tp.name}님은 다이아 2개 더!` : "") });
+}
 
 // ===== 플레이어 =====
 const LOOK_KEYS = ["성별", "피부", "머리모양", "머리색", "옷색", "바지색", "모자", "안경", "등", "펫", "펫장식"];
@@ -112,8 +131,8 @@ wss.on("connection", (ws) => {
       const n = nodes[m.id | 0];
       if (!n || n.id !== m.id || n.hell !== !!me.h || !near(me, n.x, n.z, 4)) return;
       if (--n.hp <= 0) {
-        send(me, { t: "got", k: n.type });
-        n.x = r2(n.hell ? rnd() / 2 : rnd()); n.z = r2(n.hell ? rnd() / 2 : rnd()); n.hp = 3;
+        if (n.type === "diablock") send(me, { t: "got", k: "dia", n: 2 }); else send(me, { t: "got", k: n.type });
+        n.x = r2(n.hell ? rnd() / 2 : rnd()); n.z = r2(n.hell ? rnd() / 2 : rnd()); n.hp = nodeHp(n.type);
       }
       broadcast({ t: "node", n: nodeMsg(n), by: id });
     } else if (m.t === "hit") { // 몬스터 공격
@@ -124,13 +143,16 @@ wss.on("connection", (ws) => {
       if (!near(me, mob.x, mob.z, 2 + K.s + 1.5)) return;
       if (mob.hp === null) return send(me, { t: "say", s: "이 괴물에겐 공격이 안 통해요!" });
       mob.hp = Math.max(0, mob.hp - dmg);
+      if (mob.dmgBy) mob.dmgBy.set(id, (mob.dmgBy.get(id) || 0) + dmg);
       broadcast({ t: "mhit", id: mob.id, hp: mob.hp, by: id });
       if (mob.hp <= 0) {
         mobs.delete(mob.id);
         broadcast({ t: "mdie", id: mob.id });
         if (mob.k === "beast") send(me, { t: "got", k: "horn" });
+        else if (mob.k === "boss") bossReward(mob);
         else {
-          const r = R() * 100, d = r < 50 ? "stone" : r < 60 ? "iron" : r < 90 ? "gold" : r < 90.1 ? "dia" : null;
+          // 50% 돌, 10% 철, 27% 금, 3% 다이아 광석, 10% 꽝
+          const r = R() * 100, d = r < 50 ? "stone" : r < 60 ? "iron" : r < 87 ? "gold" : r < 90 ? "dia" : null;
           if (d) send(me, { t: "got", k: d });
           setTimeout(spawnSmall, 5000);
         }
@@ -164,7 +186,16 @@ setInterval(() => {
     let tgt = null, d = 1e9;
     for (const p of live) { const dd = Math.hypot(p.x - m.x, p.z - m.z); if (dd < d) { d = dd; tgt = p; } }
     m.target = tgt && tgt.id;
-    if (!tgt || !(m.k === "stalker" || d < (m.k === "beast" ? 30 : 14))) continue;
+    if (!tgt || !(m.k === "stalker" || d < (m.k === "beast" ? 30 : m.k === "boss" ? 45 : 14))) continue;
+    if (m.k === "boss") { // 땅 찍기: 1초 동안 빨간 원으로 예고한 뒤, 원 안의 모두에게 피해
+      m.slamCd -= DT;
+      if (m.slam > 0) {
+        m.slam -= DT;
+        if (m.slam <= 0) for (const p of live) if (Math.hypot(p.x - m.x, p.z - m.z) < 7) send(p, { t: "dmg", n: "바위 거인의 땅 찍기", atk: 30 });
+        continue;
+      }
+      if (d < 9 && m.slamCd <= 0) { m.slam = 1; m.slamCd = 7; broadcast({ t: "slam", id: m.id, x: r2(m.x), z: r2(m.z) }, inNormal); continue; }
+    }
     const K = KINDS[m.k], a = Math.atan2(tgt.x - m.x, tgt.z - m.z), stop = m.k === "mage" ? 7 : 1 + K.s * 0.5;
     m.ry = a;
     if (d > stop) { m.x += Math.sin(a) * K.sp * DT; m.z += Math.cos(a) * K.sp * DT; }
@@ -174,6 +205,18 @@ setInterval(() => {
   if (secT >= 1) {
     secT = 0;
     if (portal && Date.now() > portal.until) { portal = null; broadcast({ t: "portal", p: null }); }
+    { // 보스: 밤이 되면 한 번 깨어나고, 날이 밝으면 돌아감
+      const boss = [...mobs.values()].find((m) => m.k === "boss");
+      if (!isNight()) {
+        bossNight = false;
+        if (boss) { mobs.delete(boss.id); broadcast({ t: "mdie", id: boss.id }); sayNormal("날이 밝자 바위 거인이 땅속으로 돌아갔어요"); }
+      } else if (!bossNight && live.length) {
+        bossNight = true;
+        const p = live[(R() * live.length) | 0];
+        spawnMob("boss", clampW(p.x + (p.x > 0 ? -30 : 30)), clampW(p.z + (p.z > 0 ? -30 : 30)));
+        sayNormal("👹 밤이 되자 보스 '바위 거인'이 깨어났어요! 함께 쓰러뜨리면 다이아를 받아요");
+      }
+    }
     if (live.length) {
       if (!portal && R() < 0.01) {
         const p = live[(R() * live.length) | 0];
