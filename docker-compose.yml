@@ -1,0 +1,7 @@
+services:
+  shadow-ore-world:
+    build: .
+    image: gtkim8220/shadow-ore-world:latest
+    ports:
+      - "8081:8080"
+    restart: unless-stopped
