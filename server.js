@@ -16,9 +16,12 @@ const DEBUG = process.env.DEBUG === "1"; // 시험용: 재난·보스를 바로 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".ico": "image/x-icon" };
 
 const server = http.createServer((req, res) => {
-  const url = new URL(req.url, "http://x");
+  let url;
+  try { url = new URL(req.url, "http://x"); } catch { res.writeHead(400); return res.end(); }
   if (url.pathname === "/healthz") { res.writeHead(200, { "content-type": "text/plain" }); return res.end("ok"); }
-  let file = path.normalize(path.join(PUBLIC, decodeURIComponent(url.pathname)));
+  let file;
+  try { file = path.normalize(path.join(PUBLIC, decodeURIComponent(url.pathname))); } catch { res.writeHead(400); return res.end(); }
+  if (file.includes("\0")) { res.writeHead(400); return res.end(); } // 널 문자(%00)가 든 주소는 파일을 읽을 때 예외가 나 서버가 꺼져요
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
   if (url.pathname.endsWith("/")) file = path.join(file, "index.html");
   fs.readFile(file, (err, buf) => {
@@ -152,6 +155,7 @@ const near = (p, x, z, r) => Math.hypot(p.x - x, p.z - z) <= r;
 
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 8 * 1024 });
 wss.on("connection", (ws) => {
+  ws.on("error", () => {}); // 너무 큰 메시지 같은 연결 오류를 받아 두지 않으면 서버가 꺼져요
   if (players.size >= MAX_PLAYERS) { ws.close(1013, "full"); return; }
   const id = crypto.randomBytes(6).toString("hex");
   const me = { id, ws, alive: true, ready: false, x: 0, z: 0, ry: 0, h: 0, w: -1, sw: 0, look: {}, name: "광부", act: 0, pact: 0 };
